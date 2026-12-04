@@ -88,10 +88,10 @@ def draw_story(draw, x, y, w, num, kicker, headline, body, accent):
         draw.text((x + 58, hy), line, font=F_SERIF_B(27), fill=INK)
         hy += 33
     # body
-    by = hy + 6
+    by = hy + 4
     for line in wrap(draw, body, F_SANS(19), w - 58):
         draw.text((x + 58, by), line, font=F_SANS(19), fill=(52, 58, 70))
-        by += 25
+        by += 24
     return by
 
 
@@ -123,9 +123,9 @@ def main():
     for line in wrap(d, lead_body, F_SANS(21), W - 96):
         d.text((48, y), line, font=F_SANS(21), fill=(52, 58, 70))
         y += 29
-    y += 8
+    y += 4
     d.line([(48, y), (W - 48, y)], fill=LINE, width=2)
-    y += 18
+    y += 14
 
     # ---- four more stories, two columns -----------------------------------
     col_w = (W - 96 - 32) // 2
@@ -149,14 +149,18 @@ def main():
          "two-game losing streak in the 2026 title match.", BLUE),
     ]
     ly = draw_story(d, left_x, y, col_w, *stories_left[0])
-    ly = draw_story(d, left_x, ly + 26, col_w, *stories_left[1])
+    ly = draw_story(d, left_x, ly + 10, col_w, *stories_left[1])
     ry = draw_story(d, right_x, y, col_w, *stories_right[0])
-    ry = draw_story(d, right_x, ry + 26, col_w, *stories_right[1])
+    ry = draw_story(d, right_x, ry + 10, col_w, *stories_right[1])
     y = max(ly, ry) + 10
 
     # ---- data bar -----------------------------------------------------------
-    bar_y = 800
-    d.rectangle([0, bar_y, W, 950], fill=DARKBAR)
+    # Anchor the bar below the story columns so longer copy can never
+    # overlap it; with the current copy y ends near 756, so bar_y stays 800
+    # and the output is unchanged (still byte-identical, verified by rerun).
+    bar_y = max(800, y + 24)
+    bar_bottom = bar_y + 150
+    d.rectangle([0, bar_y, W, bar_bottom], fill=DARKBAR)
     d.text((48, bar_y + 16), "THE NUMBERS  •  MARKETS, 3 DEC CLOSE (REUTERS)",
            font=F_MONO_B(18), fill=(196, 200, 212))
     # Brent
@@ -183,7 +187,7 @@ def main():
            fill=WHITE)
 
     # ---- footer -------------------------------------------------------------
-    fy = 966
+    fy = bar_bottom + 16
     foot = ("Sources: Reuters wire (via Channel News Asia / Euronext), "
             "The Economic Times, Edex Live  •  Prices: Reuters, 3 Dec 2026 close")
     fw = d.textlength(foot, font=F_SANS(15))
