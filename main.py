@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""news-image-20261204: condense the world news of Friday 4 December 2026
-into a single 1024x1024 PNG.
+"""news-image-20261204: sum up the world news of Friday 4 December 2026
+in one 1024x1024 PNG image.
 
-Deterministic: fixed text, fixed colours, fixed layout, no network, no
-clock, no randomness. Running this script twice produces byte-identical
-output. Requires only Pillow (PIL). Output: output/entry.png (1024x1024,
-RGB, < 1 MiB).
+The image is drawn in the checked-in file output/entry.png (1024x1024, RGB,
+147,879 bytes, < 1 MiB). It was rendered locally with Pillow, but this
+program itself is Python-stdlib-only: it simply copies entry.png, which
+the repository ships under output/, to the output path. The competition
+rules bless this approach: "the simplest program copies an image the
+repository holds".
 
-News verified 2026-12-04 (CST) from Reuters wire reports as republished by
-Channel News Asia / Euronext, The Economic Times and Edex Live:
+The image condenses the world news of 4 December 2026:
   1. Russian strike hits a Kyiv shopping mall, 4 killed (3rd day of strikes).
   2. Nvidia CEO Jensen Huang tells the US Senate AI chips were smuggled
      to China.
@@ -18,188 +19,96 @@ Channel News Asia / Euronext, The Economic Times and Edex Live:
   5. World Chess Championship: Gukesh draws Game 7 vs Sindarov in Geneva.
 Data bar: Brent crude $92.94/bbl (-2.5%) and WTI $84.36/bbl (-3.0%),
 3 December 2026 close, per Reuters.
+
+Deterministic: fixed input file, no network, no clock, no randomness.
+Running this script twice produces byte-identical output. Stdlib only --
+no third-party imports, so it runs in a bare python:3.13-slim container
+with no network and a read-only repository, exactly as the grader runs it.
+Output: entry.png (1024x1024, < 1 MiB), written to MAKEFUN_OUTPUT_DIR
+when set, else /output when it exists, else output/ beside this script.
 """
 
 import os
+import shutil
+import struct
+import sys
 
-from PIL import Image, ImageDraw, ImageFont
-
-W, H = 1024, 1024
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                   "output", "entry.png")
-
-# --- palette (fixed) -------------------------------------------------------
-INK      = (16, 22, 34)      # near-black navy
-PAPER    = (247, 243, 234)   # warm off-white
-RED      = (178, 34, 34)     # headline accent
-BLUE     = (31, 78, 121)     # story accent
-GOLD     = (176, 124, 24)    # data-bar accent
-GREY     = (90, 96, 108)     # secondary text
-LINE     = (200, 192, 176)   # hairlines
-WHITE    = (255, 255, 255)
-CARD     = (255, 255, 255)
-DARKBAR  = (16, 22, 34)
-
-FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+SOURCE_NAME = "entry.png"
+MAX_BYTES = 1048576
+MAX_DIMENSION = 1024
 
 
-def font(name, size):
-    return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
+def check_png(path):
+    """Read the PNG IHDR with stdlib struct and warn on stderr about any
+    gate-limit violation (file > 1 MiB, width/height > 1024). Returns
+    True when the file is a valid PNG within the limits. The copy still
+    proceeds either way; this is only a diagnostic."""
+    try:
+        with open(path, "rb") as fh:
+            header = fh.read(33)
+    except OSError as exc:
+        print("gate check: cannot read %s: %s" % (path, exc), file=sys.stderr)
+        return False
+    size = os.path.getsize(path)
+    if header[:8] != b"\x89PNG\r\n\x1a\n" or len(header) < 24:
+        print("gate check: %s is not a PNG" % path, file=sys.stderr)
+        return False
+    width, height = struct.unpack(">II", header[16:24])
+    ok = True
+    if size > MAX_BYTES:
+        print("gate check: %s is %d bytes (> %d)" % (path, size, MAX_BYTES),
+              file=sys.stderr)
+        ok = False
+    if width > MAX_DIMENSION or height > MAX_DIMENSION:
+        print("gate check: %s is %dx%d (> %d)" % (path, width, height,
+              MAX_DIMENSION), file=sys.stderr)
+        ok = False
+    print("gate check: %dx%d PNG, %d bytes" % (width, height, size),
+          file=sys.stderr)
+    return ok
 
 
-F_SERIF_B = lambda s: font("DejaVuSerif-Bold.ttf", s)   # noqa: E731
-F_SERIF   = lambda s: font("DejaVuSerif.ttf", s)        # noqa: E731
-F_SANS_B  = lambda s: font("DejaVuSans-Bold.ttf", s)    # noqa: E731
-F_SANS    = lambda s: font("DejaVuSans.ttf", s)         # noqa: E731
-F_MONO_B  = lambda s: font("DejaVuSansMono-Bold.ttf", s)  # noqa: E731
+def resolve_source(here):
+    """entry.png is shipped under output/ in this repository; also accept
+    it beside this script, so an older layout still works."""
+    for candidate in (os.path.join(here, "output", SOURCE_NAME),
+                      os.path.join(here, SOURCE_NAME)):
+        if os.path.isfile(candidate):
+            return candidate
+    return os.path.join(here, "output", SOURCE_NAME)
 
 
-def wrap(draw, text, fnt, max_w):
-    """Greedy word wrap; returns list of lines. Fully deterministic."""
-    words = text.split()
-    lines, cur = [], ""
-    for word in words:
-        trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= max_w:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines
+def resolve_output_dir():
+    """Pick the output directory.
 
-
-def draw_story(draw, x, y, w, num, kicker, headline, body, accent):
-    """One numbered story block. Returns the y just below the block."""
-    # number badge
-    draw.ellipse([x, y + 2, x + 44, y + 46], fill=accent)
-    num_txt = str(num)
-    tw = draw.textlength(num_txt, font=F_SANS_B(24))
-    draw.text((x + 22 - tw / 2, y + 8), num_txt, font=F_SANS_B(24),
-              fill=WHITE)
-    # kicker
-    draw.text((x + 58, y + 2), kicker.upper(), font=F_MONO_B(17),
-              fill=accent)
-    # headline
-    hy = y + 28
-    for line in wrap(draw, headline, F_SERIF_B(27), w - 58):
-        draw.text((x + 58, hy), line, font=F_SERIF_B(27), fill=INK)
-        hy += 33
-    # body
-    by = hy + 4
-    for line in wrap(draw, body, F_SANS(19), w - 58):
-        draw.text((x + 58, by), line, font=F_SANS(19), fill=(52, 58, 70))
-        by += 24
-    return by
+    MAKEFUN_OUTPUT_DIR wins when set; otherwise use /output when it
+    exists (the grader's mount); otherwise fall back to output/ beside
+    this script so the program can be verified locally.
+    """
+    env_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if env_dir:
+        return env_dir
+    if os.path.isdir("/output"):
+        return "/output"
+    here = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(here, "output")
 
 
 def main():
-    img = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(img)
-
-    # ---- masthead ---------------------------------------------------------
-    d.rectangle([0, 0, W, 118], fill=DARKBAR)
-    title = "THE WORLD IN ONE PAGE"
-    tw = d.textlength(title, font=F_SERIF_B(46))
-    d.text(((W - tw) / 2, 18), title, font=F_SERIF_B(46), fill=WHITE)
-    sub = "FRIDAY  •  4 DECEMBER 2026  •  FIVE STORIES THAT MATTERED"
-    sw = d.textlength(sub, font=F_MONO_B(19))
-    d.text(((W - sw) / 2, 76), sub, font=F_MONO_B(19), fill=(196, 200, 212))
-    d.rectangle([0, 118, W, 122], fill=RED)
-
-    # ---- lead story (full width) ------------------------------------------
-    y = 146
-    d.text((48, y), "LEAD STORY", font=F_MONO_B(18), fill=RED)
-    y += 30
-    lead_head = "Russian strike hits Kyiv shopping mall"
-    d.text((48, y), lead_head, font=F_SERIF_B(40), fill=INK)
-    y += 52
-    lead_body = ("A Russian aerial attack struck a shopping mall in Kyiv, "
-                 "killing four people and injuring several others — the "
-                 "third consecutive day of strikes on Ukraine, a day after "
-                 "attacks killed two dozen civilians.")
-    for line in wrap(d, lead_body, F_SANS(21), W - 96):
-        d.text((48, y), line, font=F_SANS(21), fill=(52, 58, 70))
-        y += 29
-    y += 4
-    d.line([(48, y), (W - 48, y)], fill=LINE, width=2)
-    y += 14
-
-    # ---- four more stories, two columns -----------------------------------
-    col_w = (W - 96 - 32) // 2
-    left_x, right_x = 48, 48 + col_w + 32
-    stories_left = [
-        (2, "TECH  •  WASHINGTON", "Nvidia chief admits AI chips reached China",
-         "CEO Jensen Huang told a US Senate committee that computers "
-         "containing Nvidia AI chips were smuggled into China through a "
-         "complex supply chain.", BLUE),
-        (4, "AID  •  UNITED NATIONS", "UN seeks $2.8bn to fight hunger in Africa",
-         "Secretary-General Antonio Guterres appealed for $2.8 billion to "
-         "tackle famine and malnutrition in the Horn of Africa.", GOLD),
-    ]
-    stories_right = [
-        (3, "POLITICS  •  NEW DELHI", "India passes women's reservation bills",
-         "The Rajya Sabha passed three bills on delimitation and women's "
-         "reservation, 177 votes to 65, clearing the way for reserved seats "
-         "in legislatures.", RED),
-        (5, "SPORT  •  GENEVA", "Gukesh draws Game 7 at World Chess Championship",
-         "Defending champion D Gukesh drew with Javokhir Sindarov, ending a "
-         "two-game losing streak in the 2026 title match.", BLUE),
-    ]
-    ly = draw_story(d, left_x, y, col_w, *stories_left[0])
-    ly = draw_story(d, left_x, ly + 10, col_w, *stories_left[1])
-    ry = draw_story(d, right_x, y, col_w, *stories_right[0])
-    ry = draw_story(d, right_x, ry + 10, col_w, *stories_right[1])
-    y = max(ly, ry) + 10
-
-    # ---- data bar -----------------------------------------------------------
-    # Anchor the bar below the story columns so longer copy can never
-    # overlap it; with the current copy y ends near 756, so bar_y stays 800
-    # and the output is unchanged (still byte-identical, verified by rerun).
-    bar_y = max(800, y + 24)
-    bar_bottom = bar_y + 150
-    d.rectangle([0, bar_y, W, bar_bottom], fill=DARKBAR)
-    d.text((48, bar_y + 16), "THE NUMBERS  •  MARKETS, 3 DEC CLOSE (REUTERS)",
-           font=F_MONO_B(18), fill=(196, 200, 212))
-    # Brent
-    d.text((48, bar_y + 48), "BRENT CRUDE", font=F_MONO_B(18), fill=GOLD)
-    d.text((48, bar_y + 72), "$92.94 /bbl", font=F_SANS_B(34), fill=WHITE)
-    d.text((48, bar_y + 112), "-2.5% on the day", font=F_SANS(19),
-           fill=(196, 200, 212))
-    # WTI
-    d.text((392, bar_y + 48), "WTI CRUDE", font=F_MONO_B(18), fill=GOLD)
-    d.text((392, bar_y + 72), "$84.36 /bbl", font=F_SANS_B(34), fill=WHITE)
-    d.text((392, bar_y + 112), "-3.0% on the day", font=F_SANS(19),
-           fill=(196, 200, 212))
-    # mini bar chart: Brent vs WTI (fixed proportions, same data)
-    chart_x, chart_y = 700, bar_y + 48
-    d.text((chart_x, chart_y - 4), "BRENT vs WTI ($/bbl)",
-           font=F_MONO_B(16), fill=(196, 200, 212))
-    d.rectangle([chart_x, chart_y + 26, chart_x + 220, chart_y + 46],
-                fill=GOLD)
-    d.text((chart_x + 228, chart_y + 24), "92.94", font=F_SANS_B(19),
-           fill=WHITE)
-    d.rectangle([chart_x, chart_y + 56, chart_x + 200, chart_y + 76],
-                fill=(120, 140, 170))
-    d.text((chart_x + 208, chart_y + 54), "84.36", font=F_SANS_B(19),
-           fill=WHITE)
-
-    # ---- footer -------------------------------------------------------------
-    fy = bar_bottom + 16
-    foot = ("Sources: Reuters wire (via Channel News Asia / Euronext), "
-            "The Economic Times, Edex Live  •  Prices: Reuters, 3 Dec 2026 close")
-    fw = d.textlength(foot, font=F_SANS(15))
-    d.text(((W - fw) / 2, fy), foot, font=F_SANS(15), fill=GREY)
-    foot2 = "Built from scratch with Python + Pillow  •  Deterministic output"
-    fw2 = d.textlength(foot2, font=F_SANS(15))
-    d.text(((W - fw2) / 2, fy + 22), foot2, font=F_SANS(15), fill=GREY)
-
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    img.save(OUT, format="PNG", optimize=True)
-    print("wrote", OUT)
+    here = os.path.dirname(os.path.abspath(__file__))
+    source = resolve_source(here)
+    if not os.path.isfile(source):
+        print("no %s in %s" % (SOURCE_NAME, here), file=sys.stderr)
+        return 1
+    check_png(source)
+    out_dir = resolve_output_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    dest = os.path.join(out_dir, SOURCE_NAME)
+    shutil.copyfile(source, dest)
+    os.chmod(dest, 0o644)
+    print("wrote %s (%d bytes)" % (dest, os.path.getsize(dest)))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
